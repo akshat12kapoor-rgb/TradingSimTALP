@@ -19,12 +19,18 @@ from modules.performance    import calculate_performance_metrics, summarise_by_s
 # ════════════════════════════════════════════════════════════════════════════
 # PAGE CONFIG
 # ════════════════════════════════════════════════════════════════════════════
-st.set_page_config(
-    page_title="Stock Simulator",
-    page_icon="📈",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+# True when AlphaOS hosts this page (it injects the flag into the script's
+# globals). The platform then owns page config, branding and the ticker, and can
+# hand off a strategy to replay. Standalone runs are unaffected.
+EMBEDDED = globals().get("ALPHAOS_EMBEDDED", False)
+
+if not EMBEDDED:
+    st.set_page_config(
+        page_title="Stock Simulator",
+        page_icon="📈",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
 
 # ════════════════════════════════════════════════════════════════════════════
 # GLOBAL CSS
@@ -464,47 +470,67 @@ def _replay_tick() -> None:
 
 
 # ════════════════════════════════════════════════════════════════════════════
+# ALPHAOS HANDOFF
+# Another AlphaOS tool (the backtester) asked to replay a ticker + strategy.
+# Apply it before the sidebar widgets render so they show the new selection.
+# ════════════════════════════════════════════════════════════════════════════
+if EMBEDDED and st.session_state.get("alphaos_sim_request"):
+    _request = st.session_state.pop("alphaos_sim_request")
+    st.session_state.strategy = _request["strategy"]
+    st.session_state.interval = _request["interval"]
+    st.session_state["interval_select"] = _request["interval"]
+    st.session_state["period_select"] = _request["period"]
+    _load_data(_request["ticker"], _request["period"], _request["interval"])
+
+
+# ════════════════════════════════════════════════════════════════════════════
 # SIDEBAR
 # ════════════════════════════════════════════════════════════════════════════
 with st.sidebar:
     # ── Brand ─────────────────────────────────────────────────────────────
-    st.markdown(
-        "<div style='padding:10px 0 4px'>"
-        "<span style='font-size:1.5rem;font-weight:800;color:#FAFAFA;letter-spacing:-.02em'>"
-        "📈 StockSim</span><br>"
-        "<span style='font-size:.72rem;color:#4A90E2;letter-spacing:.08em;"
-        "text-transform:uppercase;font-weight:600'>"
-        "Technical Analysis Platform</span></div>",
-        unsafe_allow_html=True,
-    )
-    st.divider()
+    if not EMBEDDED:
+        st.markdown(
+            "<div style='padding:10px 0 4px'>"
+            "<span style='font-size:1.5rem;font-weight:800;color:#FAFAFA;letter-spacing:-.02em'>"
+            "📈 StockSim</span><br>"
+            "<span style='font-size:.72rem;color:#4A90E2;letter-spacing:.08em;"
+            "text-transform:uppercase;font-weight:600'>"
+            "Technical Analysis Platform</span></div>",
+            unsafe_allow_html=True,
+        )
+        st.divider()
 
     # ── Market & Timeframe ─────────────────────────────────────────────────
     st.markdown("<p class='sidebar-section'>Market Data</p>", unsafe_allow_html=True)
 
-    ticker_option = st.selectbox(
-        "Ticker",
-        TICKER_OPTIONS,
-        index=TICKER_OPTIONS.index(st.session_state.ticker_option)
-               if st.session_state.ticker_option in TICKER_OPTIONS else 0,
-        key="ticker_select",
-        help="Choose a popular ticker or select 'Custom' to type your own.",
-    )
-    st.session_state.ticker_option = ticker_option
-
-    # Show text box only for custom entry
-    if ticker_option.startswith("✏️"):
-        custom = st.text_input(
-            "Enter ticker symbol",
-            value=st.session_state.custom_ticker,
-            placeholder="e.g. HDFCBANK.NS · COIN · EURUSD=X",
-            key="custom_ticker_input",
-        )
-        st.session_state.custom_ticker = custom
-        resolved_ticker = custom.strip().upper()
+    if EMBEDDED:
+        # AlphaOS owns the ticker; its sidebar picker sets it for every tool.
+        resolved_ticker = st.session_state.get("alphaos_ticker", "AAPL")
+        st.caption(f"Ticker **{resolved_ticker}** · change it with the Active ticker picker above")
     else:
-        resolved_ticker = _parse_ticker(ticker_option)
-        st.session_state.custom_ticker = ""
+        ticker_option = st.selectbox(
+            "Ticker",
+            TICKER_OPTIONS,
+            index=TICKER_OPTIONS.index(st.session_state.ticker_option)
+                   if st.session_state.ticker_option in TICKER_OPTIONS else 0,
+            key="ticker_select",
+            help="Choose a popular ticker or select 'Custom' to type your own.",
+        )
+        st.session_state.ticker_option = ticker_option
+
+        # Show text box only for custom entry
+        if ticker_option.startswith("✏️"):
+            custom = st.text_input(
+                "Enter ticker symbol",
+                value=st.session_state.custom_ticker,
+                placeholder="e.g. HDFCBANK.NS · COIN · EURUSD=X",
+                key="custom_ticker_input",
+            )
+            st.session_state.custom_ticker = custom
+            resolved_ticker = custom.strip().upper()
+        else:
+            resolved_ticker = _parse_ticker(ticker_option)
+            st.session_state.custom_ticker = ""
 
     c_tf, c_per = st.columns(2)
     with c_tf:
@@ -543,6 +569,11 @@ with st.sidebar:
     ):
         _load_data(resolved_ticker, period_in, interval_in)
         st.rerun()
+
+    if (EMBEDDED and st.session_state.data_loaded
+            and st.session_state.ticker != resolved_ticker):
+        st.caption(f"⚠️ Showing **{st.session_state.ticker}**. "
+                   f"Fetch Data to load **{resolved_ticker}**.")
 
     st.divider()
 
